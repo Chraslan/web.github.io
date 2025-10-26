@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Monitor PC - Solución Local</title>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 20px; 
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            background: white;
+            padding: 25px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+        }
+        .info-card { 
+            background: #f8f9fa; 
+            padding: 20px; 
+            margin: 15px 0; 
+            border-radius: 10px;
+            border-left: 4px solid #3498db;
+        }
+        .connected { color: #27ae60; font-weight: bold; }
+        .disconnected { color: #e74c3c; font-weight: bold; }
+        button { 
+            background: #3498db; 
+            color: white; 
+            border: none; 
+            padding: 12px 20px; 
+            border-radius: 5px; 
+            cursor: pointer;
+            margin: 5px;
+        }
+        .config-box {
+            background: #e8f4fd;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        input {
+            width: 100%;
+            padding: 10px;
+            margin: 8px 0;
+            border: 2px solid #bdc3c7;
+            border-radius: 5px;
+        }
+        .help-box {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🖥️ Monitor PC - Conexión Local</h1>
+        
+        <div class="help-box">
+            <h3>⚠️ Instrucciones Rápidas:</h3>
+            <p>1. Asegúrate que tu servidor NestJS esté corriendo en puerto 3000</p>
+            <p>2. Usa <strong>http://localhost:3000</strong> para pruebas locales</p>
+            <p>3. Para hacerlo público, ejecuta en terminal aparte:</p>
+            <code>ssh -R 80:localhost:3000 serveo.net</code>
+        </div>
+
+        <div class="config-box">
+            <h3>⚙️ Configuración de Conexión</h3>
+            <input type="text" id="serverInput" placeholder="http://localhost:3000" value="http://localhost:3000">
+            <div>
+                <button onclick="connectServer()">🔗 Conectar</button>
+                <button onclick="disconnectServer()">🔌 Desconectar</button>
+                <button onclick="testLocal()" style="background: #27ae60;">🧪 Probar Local</button>
+            </div>
+        </div>
+
+        <div id="connection-status" class="info-card">
+            <strong>Estado:</strong> <span id="status">Desconectado</span>
+        </div>
+
+        <div id="pc-info" class="info-card">
+            <h3>📊 Información del Servidor:</h3>
+            <p><strong>🖥️ Hostname:</strong> <span id="hostname">-</span></p>
+            <p><strong>🌐 IP:</strong> <span id="ip">-</span></p>
+            <p><strong>🔗 MAC:</strong> <span id="mac">-</span></p>
+            <p><strong>💻 Plataforma:</strong> <span id="platform">-</span></p>
+            <p><strong>🕒 Última actualización:</strong> <span id="timestamp">-</span></p>
+        </div>
+
+        <div style="text-align: center;">
+            <button onclick="requestUpdate()">🔄 Actualizar</button>
+            <button onclick="testServeo()" style="background: #e67e22;">🌐 Probar Serveo</button>
+        </div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        let socket = null;
+
+        function testLocal() {
+            document.getElementById('serverInput').value = 'https://horarios.loca.lt';
+            connectServer();
+        }
+
+        function testServeo() {
+            const serveoUrl = prompt('Ingresa tu URL de Serveo (ej: https://abc123.serveo.net):', 'https://tu-servidor.serveo.net');
+            if (serveoUrl) {
+                document.getElementById('serverInput').value = serveoUrl;
+                connectServer();
+            }
+        }
+
+        function connectServer() {
+            const serverUrl = document.getElementById('serverInput').value.trim();
+            
+            if (!serverUrl) {
+                alert('Ingresa una URL válida');
+                return;
+            }
+
+            // Desconectar si ya existe conexión
+            if (socket) {
+                socket.disconnect();
+            }
+
+            console.log('Conectando a:', serverUrl);
+            updateStatus('Conectando...', 'disconnected');
+            
+            try {
+                socket = io(serverUrl, {
+                    timeout: 10000,
+                    reconnectionAttempts: 3,
+                    transports: ['websocket', 'polling']
+                });
+
+                setupSocketEvents();
+                
+            } catch (error) {
+                console.error('Error:', error);
+                updateStatus('Error de conexión', 'disconnected');
+            }
+        }
+
+        function disconnectServer() {
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+            }
+            updateStatus('Desconectado', 'disconnected');
+            clearDisplay();
+        }
+
+        function setupSocketEvents() {
+            socket.on('connect', () => {
+                console.log('✅ Conectado al servidor');
+                updateStatus('Conectado ✅', 'connected');
+            });
+
+            socket.on('disconnect', () => {
+                console.log('❌ Desconectado');
+                updateStatus('Desconectado ❌', 'disconnected');
+            });
+
+            socket.on('connect_error', (error) => {
+                console.error('❌ Error de conexión:', error);
+                
+                if (error.message.includes('CORS') || error.message.includes('polling')) {
+                    updateStatus('Error CORS - Verifica servidor', 'disconnected');
+                    showCorsHelp();
+                } else if (error.message.includes('502')) {
+                    updateStatus('Serveo no funciona - Usa localhost', 'disconnected');
+                } else {
+                    updateStatus('Error: ' + error.message, 'disconnected');
+                }
+            });
+
+            // Escuchar eventos de información
+            socket.on('pc-info-updated', updateDisplay);
+            socket.on('pc-info', updateDisplay);
+        }
+
+        function showCorsHelp() {
+            setTimeout(() => {
+                alert('Problema de CORS detectado.\n\nEn tu servidor NestJS, verifica que en main.ts tengas:\n\napp.enableCors({\n  origin: "*",\n  methods: "GET,HEAD,PUT,PATCH,POST,DELETE",\n  credentials: true,\n});\n\nY en tu Gateway:\n\n@WebSocketGateway({\n  cors: {\n    origin: "*",\n    methods: ["GET", "POST"]\n  }\n})');
+            }, 500);
+        }
+
+        function updateStatus(message, type) {
+            const statusElement = document.getElementById('status');
+            statusElement.textContent = message;
+            statusElement.className = type;
+        }
+
+        function updateDisplay(data) {
+            document.getElementById('hostname').textContent = data.hostname || '-';
+            document.getElementById('ip').textContent = data.ip || '-';
+            document.getElementById('mac').textContent = data.mac || '-';
+            document.getElementById('platform').textContent = data.platform || '-';
+            document.getElementById('timestamp').textContent = new Date().toLocaleString();
+            
+            // Efecto visual
+            const card = document.getElementById('pc-info');
+            card.style.background = '#e8f5e8';
+            setTimeout(() => card.style.background = '#f8f9fa', 500);
+        }
+
+        function clearDisplay() {
+            document.getElementById('hostname').textContent = '-';
+            document.getElementById('ip').textContent = '-';
+            document.getElementById('mac').textContent = '-';
+            document.getElementById('platform').textContent = '-';
+            document.getElementById('timestamp').textContent = '-';
+        }
+
+        function requestUpdate() {
+            if (socket && socket.connected) {
+                socket.emit('refresh-info');
+            } else {
+                alert('Primero conecta al servidor');
+            }
+        }
+
+        // Conectar automáticamente al cargar
+        window.addEventListener('load', () => {
+            const savedUrl = localStorage.getItem('pcMonitorServer');
+            if (savedUrl) {
+                document.getElementById('serverInput').value = savedUrl;
+            }
+            // Auto-conectar a localhost
+            testLocal();
+        });
+
+        // Guardar URL
+        document.getElementById('serverInput').addEventListener('change', function() {
+            localStorage.setItem('pcMonitorServer', this.value);
+        });
+    </script>
+</body>
+</html>
